@@ -1,0 +1,573 @@
+import React, { useState } from "react";
+import { BrowserRouter as Router, Routes, Route, Link, Navigate, useNavigate } from "react-router-dom";
+import { GoogleMap, Marker, useJsApiLoader } from '@react-google-maps/api';
+
+// --- Constants and Mock Data ---
+const BLOOD_TYPES = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+const initialInventory = BLOOD_TYPES.reduce((acc, type) => ({ ...acc, [type]: 10 }), {});
+const initialUsers = [
+  { id: 1, username: "admin", password: "admin", role: "admin", email: "admin@bbms.com", isVolunteer: false },
+  { id: 2, username: "donor1", password: "donor", role: "donor", email: "donor1@bbms.com", bloodType: "A+", donationHistory: [], isVolunteer: true, location: { lat: 26.1445, lng: 91.7362 } },
+  { id: 3, username: "recipient1", password: "recipient", role: "recipient", email: "recipient1@bbms.com", requestHistory: [], isVolunteer: false, location: { lat: 25.5788, lng: 91.8933 } },
+];
+
+// --- Auth Helper ---
+function useAuth(initialUsers) {
+  const [users, setUsers] = useState(initialUsers);
+  const [currentUser, setCurrentUser] = useState(null);
+
+  const register = (user) => {
+    setUsers([...users, { ...user, id: users.length + 1 }]);
+    return true;
+  };
+
+  const login = (username, password) => {
+    const user = users.find(u => u.username === username && u.password === password);
+    setCurrentUser(user || null);
+    return !!user;
+  };
+
+  const logout = () => setCurrentUser(null);
+
+  const updateProfile = (updatedUser) => {
+    setUsers(users.map(u => u.id === updatedUser.id ? updatedUser : u));
+    setCurrentUser(updatedUser);
+  };
+
+  return { users, setUsers, currentUser, setCurrentUser, register, login, logout, updateProfile };
+}
+
+// --- Google Map Component ---
+const containerStyle = {
+  width: '100%',
+  height: '400px'
+};
+const defaultCenter = { lat: 26.1445, lng: 91.7362 };
+
+function GoogleMapComponent({ users, roleFilter }) {
+  const { isLoaded } = useJsApiLoader({
+    id: 'google-map-script',
+    googleMapsApiKey: "YOUR_GOOGLE_MAPS_API_KEY" // Replace with your key
+  });
+
+  const filteredUsers = users.filter(u =>
+    roleFilter === "" ? u.location :
+    roleFilter === "volunteer" ? u.isVolunteer && u.location :
+    u.role === roleFilter && u.location
+  );
+
+  return isLoaded ? (
+    <GoogleMap
+      mapContainerStyle={containerStyle}
+      center={defaultCenter}
+      zoom={7}
+    >
+      {filteredUsers.map((user, idx) =>
+        <Marker
+          key={idx}
+          position={user.location}
+          label={
+            user.isVolunteer
+              ? "V"
+              : user.role === "donor"
+                ? "D"
+                : user.role === "recipient"
+                  ? "R"
+                  : "A"
+          }
+          title={`${user.username} (${user.role}${user.isVolunteer ? ", Volunteer" : ""})`}
+        />
+      )}
+    </GoogleMap>
+  ) : <div>Loading map...</div>;
+}
+
+// --- Pages ---
+function Home() {
+  return (
+    <div>
+      <h2>Welcome to the Blood Bank Management System</h2>
+      <p>Manage blood donations, requests, inventory, volunteers, and locations efficiently.</p>
+      <ul>
+        <li>Role-based access (Donor, Recipient, Admin, Volunteer)</li>
+        <li>Blood inventory management</li>
+        <li>Request and donate blood</li>
+        <li>Donation and request history</li>
+        <li>Search and filter donors/volunteers</li>
+        <li>Google Maps integration for user locations</li>
+        <li>In-app notifications</li>
+        <li>Profile management</li>
+        <li>Statistics and dashboard</li>
+      </ul>
+    </div>
+  );
+}
+
+function Login({ login }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const navigate = useNavigate();
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (login(username, password)) navigate("/dashboard");
+    else setError("Invalid credentials");
+  };
+
+  return (
+    <div>
+      <h3>Login</h3>
+      <form onSubmit={handleLogin}>
+        <input placeholder="Username" value={username} onChange={e => setUsername(e.target.value)} /><br />
+        <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} /><br />
+        <button type="submit">Login</button>
+      </form>
+      {error && <p style={{color:"red"}}>{error}</p>}
+    </div>
+  );
+}
+
+function Register({ register }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("donor");
+  const [email, setEmail] = useState("");
+  const [bloodType, setBloodType] = useState(BLOOD_TYPES[0]);
+  const [isVolunteer, setIsVolunteer] = useState(false);
+  const [location, setLocation] = useState(null);
+  const [error, setError] = useState("");
+  const navigate = useNavigate();
+
+  const handleLocation = () => {
+    navigator.geolocation.getCurrentPosition(pos => {
+      setLocation({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude
+      });
+    }, () => alert("Location access denied!"));
+  };
+
+  const handleRegister = (e) => {
+    e.preventDefault();
+    if (!username || !password || !email) { setError("All fields required"); return; }
+    let newUser = { username, password, role, email, isVolunteer, location };
+    if (role === "donor") newUser = { ...newUser, bloodType, donationHistory: [] };
+    if (role === "recipient") newUser = { ...newUser, requestHistory: [] };
+    register(newUser);
+    navigate("/login");
+  };
+
+  return (
+    <div>
+      <h3>Register</h3>
+      <form onSubmit={handleRegister}>
+        <input placeholder="Username" value={username} onChange={e => setUsername(e.target.value)} /><br />
+        <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} /><br />
+        <input placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} /><br />
+        <label>Role:
+          <select value={role} onChange={e => setRole(e.target.value)}>
+            <option value="donor">Donor</option>
+            <option value="recipient">Recipient</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label><br />
+        {role === "donor" && (
+          <label>
+            Blood Type:
+            <select value={bloodType} onChange={e => setBloodType(e.target.value)}>
+              {BLOOD_TYPES.map(bt => <option key={bt}>{bt}</option>)}
+            </select>
+          </label>
+        )}<br />
+        <label>
+          <input
+            type="checkbox"
+            checked={isVolunteer}
+            onChange={e => setIsVolunteer(e.target.checked)}
+          />
+          Register as Volunteer
+        </label><br />
+        <button type="button" onClick={handleLocation}>Set My Location</button>
+        {location && <span> Lat: {location.lat}, Lng: {location.lng}</span>}<br />
+        <button type="submit">Register</button>
+      </form>
+      {error && <p style={{color:"red"}}>{error}</p>}
+    </div>
+  );
+}
+
+function Dashboard({ currentUser, users, inventory, requests, notifications, setInventory, setRequests, setNotifications, setUsers, updateProfile }) {
+  if (!currentUser) return <Navigate to="/login" />;
+  return (
+    <div>
+      <h2>Dashboard</h2>
+      <p>Welcome, {currentUser.username}! Role: {currentUser.role}{currentUser.isVolunteer && " (Volunteer)"}</p>
+      <Notifications notifications={notifications} />
+      <StatisticsDashboard inventory={inventory} requests={requests} users={users} />
+      <div style={{display: "flex", gap:"1rem", flexWrap:"wrap"}}>
+        {currentUser.role === "donor" && (
+          <>
+            <DonationHistory user={currentUser} />
+            <MatchingRequests user={currentUser} requests={requests} setRequests={setRequests} setInventory={setInventory} setNotifications={setNotifications} users={users} setUsers={setUsers} />
+          </>
+        )}
+        {currentUser.role === "recipient" && (
+          <>
+            <BloodRequestForm user={currentUser} setRequests={setRequests} users={users} setUsers={setUsers} setNotifications={setNotifications} />
+            <RequestHistory user={currentUser} />
+          </>
+        )}
+        {currentUser.role === "admin" && (
+          <>
+            <InventoryManagement inventory={inventory} setInventory={setInventory} />
+            <AllRequests requests={requests} />
+            <UserSearch users={users} />
+            <VolunteerList users={users} />
+          </>
+        )}
+        {currentUser.isVolunteer && (
+          <VolunteerPanel user={currentUser} setUsers={setUsers} />
+        )}
+      </div>
+      <ProfileManagement user={currentUser} updateProfile={updateProfile} />
+    </div>
+  );
+}
+
+// --- Feature Components ---
+function InventoryManagement({ inventory, setInventory }) {
+  const [editType, setEditType] = useState("");
+  const [editUnits, setEditUnits] = useState("");
+  const handleUpdate = () => {
+    if (!editType || !editUnits) return;
+    setInventory((inv) => ({ ...inv, [editType]: Number(editUnits) }));
+    setEditType("");
+    setEditUnits("");
+  };
+  return (
+    <div>
+      <h4>Blood Inventory</h4>
+      <table border="1"><thead><tr><th>Type</th><th>Units</th></tr></thead>
+        <tbody>
+          {Object.entries(inventory).map(([type, units]) => (
+            <tr key={type}><td>{type}</td><td>{units}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <div>
+        <select value={editType} onChange={e => setEditType(e.target.value)}>
+          <option value="">Select type</option>
+          {BLOOD_TYPES.map(bt => <option key={bt}>{bt}</option>)}
+        </select>
+        <input type="number" min="0" placeholder="Units" value={editUnits} onChange={e => setEditUnits(e.target.value)} style={{width:"60px"}} />
+        <button onClick={handleUpdate}>Update</button>
+      </div>
+    </div>
+  );
+}
+
+function BloodRequestForm({ user, setRequests, users, setUsers, setNotifications }) {
+  const [bloodType, setBloodType] = useState(BLOOD_TYPES[0]);
+  const [units, setUnits] = useState(1);
+
+  const handleRequest = () => {
+    const now = new Date().toISOString().split("T")[0];
+    setRequests(reqs => [...reqs, { bloodType, units, requestor: user.username, date: now }]);
+    setUsers(users.map(u =>
+      u.username === user.username
+        ? { ...u, requestHistory: [...(u.requestHistory || []), { bloodType, units, date: now }] }
+        : u
+    ));
+    setNotifications(n => [`Blood request for ${units} unit(s) of ${bloodType} submitted.`, ...n]);
+    alert(`Requested ${units} unit(s) of ${bloodType}`);
+  };
+
+  return (
+    <div>
+      <h4>Request Blood</h4>
+      <label>
+        Type:
+        <select value={bloodType} onChange={e => setBloodType(e.target.value)}>
+          {BLOOD_TYPES.map(bt => <option key={bt}>{bt}</option>)}
+        </select>
+      </label>
+      <input type="number" min="1" value={units} onChange={e => setUnits(e.target.value)} style={{width:"60px"}} />
+      <button onClick={handleRequest}>Submit Request</button>
+    </div>
+  );
+}
+
+function MatchingRequests({ user, requests, setRequests, setInventory, setNotifications, users, setUsers }) {
+  const matches = requests.filter(r => r.bloodType === user.bloodType);
+  const handleDonate = (req, idx) => {
+    setInventory(inv => ({ ...inv, [req.bloodType]: Math.max(inv[req.bloodType] - req.units, 0) }));
+    setRequests(rs => rs.filter((_, i) => i !== idx));
+    setUsers(users.map(u =>
+      u.username === user.username
+        ? { ...u, donationHistory: [...(u.donationHistory || []), { bloodType: req.bloodType, units: req.units, date: new Date().toISOString().split("T")[0] }] }
+        : u
+    ));
+    setNotifications(n => [`${user.username} donated ${req.units} unit(s) of ${req.bloodType} blood.`, ...n]);
+    alert("Donation recorded (mock)");
+  };
+  return (
+    <div>
+      <h4>Matching Requests</h4>
+      <ul>
+        {matches.length === 0 ? <li>No matching requests.</li> :
+          matches.map((r, i) =>
+            <li key={i}>{r.units} units needed by {r.requestor}
+              <button style={{marginLeft:"10px"}} onClick={() => handleDonate(r, requests.indexOf(r))}>Donate</button>
+            </li>
+          )}
+      </ul>
+    </div>
+  );
+}
+
+function DonationHistory({ user }) {
+  return (
+    <div>
+      <h4>Donation History</h4>
+      <ul>
+        {(user.donationHistory || []).length === 0 ? <li>No donations yet.</li> :
+          user.donationHistory.map((d, i) => <li key={i}>{d.units} units of {d.bloodType} on {d.date}</li>)
+        }
+      </ul>
+    </div>
+  );
+}
+
+function RequestHistory({ user }) {
+  return (
+    <div>
+      <h4>Request History</h4>
+      <ul>
+        {(user.requestHistory || []).length === 0 ? <li>No requests yet.</li> :
+          user.requestHistory.map((r, i) => <li key={i}>{r.units} units of {r.bloodType} on {r.date}</li>)
+        }
+      </ul>
+    </div>
+  );
+}
+
+function AllRequests({ requests }) {
+  return (
+    <div>
+      <h4>All Blood Requests</h4>
+      <ul>
+        {requests.length === 0 ? <li>No requests.</li> :
+          requests.map((r, i) => <li key={i}>{r.units} units of {r.bloodType} by {r.requestor} on {r.date}</li>)
+        }
+      </ul>
+    </div>
+  );
+}
+
+function UserSearch({ users }) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("");
+  const filtered = users.filter(u =>
+    (!search || u.username.toLowerCase().includes(search.toLowerCase())) &&
+    (!filter || u.bloodType === filter)
+  );
+  return (
+    <div>
+      <h4>Search Donors</h4>
+      <input placeholder="Username" value={search} onChange={e => setSearch(e.target.value)} />
+      <select value={filter} onChange={e => setFilter(e.target.value)}>
+        <option value="">All Blood Types</option>
+        {BLOOD_TYPES.map(bt => <option key={bt}>{bt}</option>)}
+      </select>
+      <ul>
+        {filtered.filter(u=>u.role === "donor").map(u =>
+          <li key={u.id}>{u.username} ({u.bloodType})</li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function Notifications({ notifications }) {
+  return (
+    <div>
+      <h4>Notifications</h4>
+      <ul>
+        {notifications.length === 0 ? <li>No notifications.</li> :
+          notifications.slice(0, 5).map((n, i) => <li key={i}>{n}</li>)
+        }
+      </ul>
+    </div>
+  );
+}
+
+function ProfileManagement({ user, updateProfile }) {
+  const [edit, setEdit] = useState(false);
+  const [email, setEmail] = useState(user.email);
+  const [isVolunteer, setIsVolunteer] = useState(user.isVolunteer || false);
+  const [location, setLocation] = useState(user.location || null);
+
+  const handleLocation = () => {
+    navigator.geolocation.getCurrentPosition(pos => {
+      setLocation({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude
+      });
+    }, () => alert("Location access denied!"));
+  };
+
+  const handleSave = () => {
+    updateProfile({ ...user, email, isVolunteer, location });
+    setEdit(false);
+  };
+
+  return (
+    <div>
+      <h4>Profile Management</h4>
+      <p>Username: {user.username}</p>
+      <p>Role: {user.role}{isVolunteer && " (Volunteer)"}</p>
+      {edit ? (
+        <>
+          <input value={email} onChange={e => setEmail(e.target.value)} /><br />
+          <label>
+            <input
+              type="checkbox"
+              checked={isVolunteer}
+              onChange={e => setIsVolunteer(e.target.checked)}
+            />
+            Volunteer
+          </label><br />
+          <button type="button" onClick={handleLocation}>Set My Location</button>
+          {location && <span> Lat: {location.lat}, Lng: {location.lng}</span>}<br />
+          <button onClick={handleSave}>Save</button>
+        </>
+      ) : (
+        <>
+          <p>Email: {email}</p>
+          <p>Volunteer: {user.isVolunteer ? "Yes" : "No"}</p>
+          <p>Location: {user.location ? `Lat: ${user.location.lat}, Lng: ${user.location.lng}` : "Not set"}</p>
+          <button onClick={() => setEdit(true)}>Edit Profile</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatisticsDashboard({ inventory, requests, users }) {
+  const totalUnits = Object.values(inventory).reduce((a, b) => a + b, 0);
+  const totalRequests = requests.length;
+  const totalDonors = users.filter(u => u.role === "donor").length;
+  const totalVolunteers = users.filter(u => u.isVolunteer).length;
+  return (
+    <div>
+      <h4>Statistics</h4>
+      <ul>
+        <li>Total Blood Units: {totalUnits}</li>
+        <li>Total Requests: {totalRequests}</li>
+        <li>Total Donors: {totalDonors}</li>
+        <li>Total Volunteers: {totalVolunteers}</li>
+      </ul>
+    </div>
+  );
+}
+
+// --- Volunteer List for Admin ---
+function VolunteerList({ users }) {
+  const volunteers = users.filter(u => u.isVolunteer);
+  return (
+    <div>
+      <h4>Volunteers</h4>
+      <ul>
+        {volunteers.length === 0 ? <li>No volunteers yet.</li> :
+          volunteers.map(u =>
+            <li key={u.id}>
+              {u.username} ({u.bloodType ? u.bloodType : "N/A"}, {u.location ? `Lat: ${u.location.lat}, Lng: ${u.location.lng}` : "No location"})
+            </li>
+          )}
+      </ul>
+    </div>
+  );
+}
+
+// --- Volunteer Panel for Volunteers ---
+function VolunteerPanel({ user, setUsers }) {
+  return (
+    <div>
+      <h4>Volunteer Panel</h4>
+      <p>Thank you for volunteering! Your location is {user.location ? `Lat: ${user.location.lat}, Lng: ${user.location.lng}` : "not set"}.</p>
+      <p>If you wish to update your location, go to Profile Management.</p>
+    </div>
+  );
+}
+
+// --- Map Page ---
+function MapPage({ users }) {
+  const [roleFilter, setRoleFilter] = useState("");
+  return (
+    <div>
+      <h3>Map of Donors, Recipients, Volunteers</h3>
+      <label>
+        Show:
+        <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+          <option value="">All</option>
+          <option value="volunteer">Volunteers</option>
+          <option value="donor">Donors</option>
+          <option value="recipient">Recipients</option>
+        </select>
+      </label>
+      <GoogleMapComponent users={users} roleFilter={roleFilter} />
+      <p>Legend: D = Donor, R = Recipient, V = Volunteer, A = Admin</p>
+    </div>
+  );
+}
+
+// --- Main App ---
+function App() {
+  // Auth & Users
+  const { users, setUsers, currentUser, setCurrentUser, register, login, logout, updateProfile } = useAuth(initialUsers);
+
+  // Inventory & Requests
+  const [inventory, setInventory] = useState(initialInventory);
+  const [requests, setRequests] = useState([
+    { bloodType: "A+", units: 2, requestor: "recipient1", date: "2025-09-20" }
+  ]);
+  const [notifications, setNotifications] = useState([
+    "System maintenance scheduled for Sunday."
+  ]);
+
+  return (
+    <Router>
+      <nav style={{ marginBottom: "20px" }}>
+        <Link to="/">Home</Link>{" | "}
+        <Link to="/map">Map</Link>{" | "}
+        {!currentUser && <Link to="/login">Login</Link>}
+        {!currentUser && <Link to="/register">Register</Link>}
+        {currentUser && <Link to="/dashboard">Dashboard</Link>}
+        {currentUser && <button style={{marginLeft:"10px"}} onClick={logout}>Logout</button>}
+      </nav>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/map" element={<MapPage users={users} />} />
+        <Route path="/login" element={<Login login={login} />} />
+        <Route path="/register" element={<Register register={register} />} />
+        <Route path="/dashboard" element={
+          <Dashboard
+            currentUser={currentUser}
+            users={users}
+            setUsers={setUsers}
+            inventory={inventory}
+            setInventory={setInventory}
+            requests={requests}
+            setRequests={setRequests}
+            notifications={notifications}
+            setNotifications={setNotifications}
+            updateProfile={updateProfile}
+          />
+        } />
+      </Routes>
+    </Router>
+  );
+}
+
+export default App;
